@@ -1,0 +1,84 @@
+# Type declarations
+type mosey_server
+typeattribute mosey_server domain
+typeattribute mosey_server vendor_domain
+type mosey_server_exec
+typeattribute mosey_server_exec file_type
+typeattribute mosey_server_exec exec_type
+typeattribute mosey_server_exec vendor_file_type
+type mosey_service
+typeattribute mosey_service service_manager_type
+typeattribute mosey_service hal_service_type
+type mosey_app
+typeattribute mosey_app domain
+
+# Domain transition if launched via init
+allow init mosey_server_exec file { read getattr map execute open }
+allow init mosey_server process { transition siginh rlimitinh }
+allow mosey_server mosey_server_exec file { read getattr map execute open entrypoint }
+type_transition init mosey_server_exec process mosey_server
+
+# Binder & servicemanager registration (for mosey_server, su, init domains)
+allow mosey_server servicemanager binder { call transfer }
+allow servicemanager mosey_server binder { call transfer }
+allow servicemanager mosey_server dir search
+allow servicemanager mosey_server file { read open }
+allow servicemanager mosey_server process getattr
+allow mosey_server mosey_service service_manager { add find }
+
+allow su mosey_service service_manager { add find }
+allow su servicemanager binder { call transfer }
+allow servicemanager su binder { call transfer }
+allow servicemanager su dir search
+allow servicemanager su file { read open }
+allow servicemanager su process getattr
+
+allow ksu mosey_service service_manager { add find }
+allow ksu servicemanager binder { call transfer }
+allow servicemanager ksu binder { call transfer }
+allow servicemanager ksu dir search
+allow servicemanager ksu file { read open }
+allow servicemanager ksu process getattr
+
+allow init mosey_service service_manager { add find }
+allow init servicemanager binder { call transfer }
+allow servicemanager init binder { call transfer }
+
+# App domains (MoseyApp / GMS / priv_app / untrusted_app) <-> mosey_server & su & ksu
+allow appdomain mosey_service service_manager find
+allow appdomain mosey_server binder { call transfer }
+allow mosey_server appdomain binder { call transfer }
+allow appdomain mosey_server fd use
+allow appdomain su binder { call transfer }
+allow su appdomain binder { call transfer }
+allow appdomain su fd use
+allow appdomain ksu binder { call transfer }
+allow ksu appdomain binder { call transfer }
+allow appdomain ksu fd use
+
+# Capabilities and files for mosey_server
+allow mosey_server mosey_server capability { net_admin net_raw net_bind_service }
+allow mosey_server vendor_file file { read getattr map execute open }
+allow mosey_server sysfs_net dir { ioctl read getattr lock open watch watch_reads search }
+allow mosey_server sysfs_net file { ioctl read getattr lock map open watch watch_reads }
+allow mosey_server sysfs_net lnk_file { ioctl read getattr lock map open watch watch_reads }
+allow mosey_server proc_net file { read open getattr }
+
+# Sockets for wonder0 / mosey0 / nl80211 / PF_PACKET
+allow mosey_server mosey_server udp_socket { ioctl create }
+allowxperm mosey_server mosey_server udp_socket ioctl { 0x8913-0x8914 0x8916 0x8921-0x8922 0x8924 0x8927 0x8933 0x8936 0x8946 0x8994 0x89f1 }
+allow mosey_server mosey_server unix_dgram_socket ioctl
+allowxperm mosey_server mosey_server unix_dgram_socket ioctl { 0x8913-0x8914 0x8946 0x8994 }
+allow mosey_server mosey_server packet_socket { ioctl read write create getattr setattr lock append }
+allow mosey_server mosey_server packet_socket { map bind connect listen accept getopt setopt shutdown }
+allowxperm mosey_server mosey_server packet_socket ioctl { 0x8913 0x8927 0x8933 }
+allow mosey_server mosey_server netlink_route_socket { read write create bind getattr setopt nlmsg_read nlmsg_write nlmsg_readpriv nlmsg_getneigh }
+allow mosey_server mosey_server netlink_netfilter_socket create
+allow mosey_server mosey_server netlink_generic_socket { ioctl read write create getattr setattr lock append }
+allow mosey_server mosey_server netlink_generic_socket { map bind connect getopt setopt shutdown }
+allowxperm mosey_server mosey_server netlink_generic_socket ioctl { 0x8946 }
+
+# TUN device (mosey0)
+allow mosey_server tun_device chr_file { ioctl read write getattr lock append map open watch watch_reads }
+allowxperm mosey_server tun_device chr_file ioctl { 0x54ca 0x54d2 }
+allow mosey_server mosey_server tun_socket create

@@ -1,0 +1,6 @@
+FROM amd64/debian:13-slim
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    gcc g++ libc6-dev make perl bc flex bison gawk python3 rsync kmod cpio xz-utils \
+    libelf-dev libdw-dev libssl-dev zlib1g-dev git patch diffutils file binutils \
+    && rm -rf /var/lib/apt/lists/*

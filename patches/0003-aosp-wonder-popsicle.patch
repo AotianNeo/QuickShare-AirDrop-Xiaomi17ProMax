@@ -1,0 +1,107 @@
+diff -ruN a/Makefile b/Makefile
+--- a/Makefile	2026-12-12 23:58:25
++++ b/Makefile	2026-12-12 23:58:25
+@@ -1,8 +1,8 @@
+ # SPDX-License-Identifier: GPL-2.0-only
+ 
+-ccflags-y := -DDYNAMIC_DEBUG_MODULE
++ccflags-y := -DWONDER_NO_DEBUGFS -DCONFIG_ANDROID_WONDER_RX_FILTER_SUPPORT=1 -I$(src)/include
+ 
+-obj-$(CONFIG_ANDROID_WONDER) += wonder.o
++obj-m := wonder.o
+ wonder-objs := \
+ 	main.o			\
+ 	mac80211.o		\
+@@ -11,5 +11,3 @@
+ 	mac80211_txs.o		\
+ 	ssr.o			\
+ 	band_config.o
+-
+-wonder-$(CONFIG_DEBUG_FS) += debugfs.o
+diff -ruN a/core.h b/core.h
+--- a/core.h	2026-12-12 23:58:25
++++ b/core.h	2026-12-12 23:58:25
+@@ -14,7 +14,7 @@
+ #include "wondertap_internal.h"
+ 
+ #define DRV_NAME "wonder"
+-#define PDEV_NAME "wondertap0"
++#define PDEV_NAME "awdlmon0"
+ #define VDEV_NAME "wonder0"
+ 
+ /* Vendor ID and Subcommands for NL80211 Vendor Command Registration */
+diff -ruN a/debugfs.c b/debugfs.c
+--- a/debugfs.c	2026-12-12 23:58:25
++++ b/debugfs.c	2026-12-12 23:58:25
+@@ -8,6 +8,9 @@
+ #define LOG_MODULE_NAME "debugfs"
+ 
+ #include <linux/debugfs.h>
++#ifndef MAC_ADDR_STR_LEN
++#define MAC_ADDR_STR_LEN 17
++#endif
+ #include <linux/netdevice.h>
+ #include <linux/uaccess.h>
+ #include <linux/etherdevice.h>
+diff -ruN a/mac80211.c b/mac80211.c
+--- a/mac80211.c	2026-12-12 23:58:25
++++ b/mac80211.c	2026-12-12 23:58:25
+@@ -715,9 +715,11 @@
+ 	hdr = (struct ieee80211_hdr *)skb->data;
+ 
+ 	if (unlikely(skb_headroom(skb) < WONDER_TX_ROOM)) {
+-		vdev->stats.tx_errors++;
+-		pr_err_ratelimited("Not enough headroom, dropping packet.\n");
+-		goto drop;
++		if (skb_cow_head(skb, WONDER_TX_ROOM)) {
++			vdev->stats.tx_errors++;
++			pr_err_ratelimited("Not enough headroom, dropping packet.\n");
++			goto drop;
++		}
+ 	}
+ 
+ 	/* The mac80211 probe request my using Broadcast BSSID correct it in here. */
+@@ -1411,9 +1413,8 @@
+ 	if (!wondertap->cap.bits.fcs_not_support)
+ 		ieee80211_hw_set(hw, RX_INCLUDES_FCS);
+ 
+-	/* Tell mac80211 that RATE control is support in the vendor driver or fw */
+-	if (wondertap->cap.bits.rate_adaptation)
+-		ieee80211_hw_set(hw, HAS_RATE_CONTROL);
++	/* Tell mac80211 that RATE control is handled by vendor driver/FW (Android mac80211 has no minstrel RC) */
++	ieee80211_hw_set(hw, HAS_RATE_CONTROL);
+ 	/*
+ 	 * NO_AUTO_VIF is set, so the kernel won't create a default interface.
+ 	 * Interfaces must now be created manually.
+@@ -1425,7 +1426,7 @@
+ 	SET_IEEE80211_DEV(hw, dev);
+ 	pr_debug("Set MAC addrs from wlan0: %pM\n", random_mac_addr);
+ 
+-	hw->extra_tx_headroom = 0; /* The frame is fully formed by mac80211 */
++	hw->extra_tx_headroom = WONDER_TX_ROOM;
+ 
+ 	/* Tell mac80211 which interface types we support by setting the bits
+ 	 * in the wiphy structure.
+diff -ruN a/mac80211.h b/mac80211.h
+--- a/mac80211.h	2026-12-12 23:58:25
++++ b/mac80211.h	2026-12-12 23:58:25
+@@ -19,7 +19,7 @@
+ 
+ void *wonder_mac80211_init(struct device *dev, struct wondertap_data *wondertap);
+ void wonder_mac80211_exit(struct wonder_data *wonder);
+-#ifdef CONFIG_DEBUG_FS
++#if defined(CONFIG_DEBUG_FS) && !defined(WONDER_NO_DEBUGFS)
+ int wonder_debugfs_init(struct wonder_data *wonder);
+ void wonder_debugfs_exit(struct wonder_data *wonder);
+ #else
+diff -ruN a/main.c b/main.c
+--- a/main.c	2026-12-12 23:58:25
++++ b/main.c	2026-12-12 23:58:25
+@@ -102,6 +102,7 @@
+ }
+ 
+ static const struct auxiliary_device_id wonder_aux_id_table[] = {
++	{ .name = "qca_cld3_peach_v2.wondertap" },
+ 	{ .name = "bcmdhd4390.wondertap" },
+ 	{ .name = "iwlmld.wondertap" },
+ 	{},

@@ -1,0 +1,68 @@
+{
+  "status": "PASS",
+  "checks": {
+    "vermagic_exact_or_kmi_match": true,
+    "vermagic_exact_match": true,
+    "name_match": true,
+    "this_module_size_1600": true,
+    "this_module_name_offset_24": true,
+    "this_module_init_offset_0x188": true,
+    "this_module_exit_offset_0x5f8": true,
+    "zero_unknown_symbols": true,
+    "zero_symvers_crc_mismatches": true,
+    "zero_stock_crc_mismatches": true,
+    "zero_cfi_external_symbols": true,
+    "cfg80211_ops_size_1048": true,
+    "wlan_drv_ops_sizes_144_720": true,
+    "pld_pcie_ops_size_168": true
+  },
+  "built": {
+    "file": "/work/out/qca_cld3_peach_v2-awdl.ko",
+    "file_size": 20720944,
+    "sha256": "68c3d0f0dddffe300349db09bcfef1e65d9516cdaa994a79a40b0bdaa7ddf8b4",
+    "comment": "Android (14043575, +pgo, +bolt, +lto, +mlgo, based on r536225) clang version 19.0.1 (https://android.googlesource.com/toolchain/llvm-project b3a530ec6537146650e42be89f1089e9a3588460)",
+    "vermagic": "6.12.23-android16-5-gd8653a69a3aa-mi-4k SMP preempt mod_unload modversions aarch64",
+    "name": "qca_cld3_peach_v2",
+    "depends": "cfg80211,cnss_prealloc,ipam,cnss_nl,cnss_utils,cnss2,rproc_qcom_common,qmi_helpers",
+    "this_module_size": 1600,
+    "this_module_name_offset": 24,
+    "symbol_sizes": {
+      "wlan_hdd_cfg80211_ops": [
+        1048
+      ],
+      "wlan_drv_ops": [
+        144,
+        720
+      ],
+      "pld_pcie_ops": [
+        168
+      ]
+    },
+    "versions_count": 601,
+    "undefined_count": 600,
+    "cfi_undefined": [],
+    "signature_trailer_present": false,
+    "this_module_relocs": {
+      "init_module": "0x188",
+      "cleanup_module": "0x5f8"
+    }
+  },
+  "unknown_symbols": [],
+  "symvers_crc_mismatches": {},
+  "stock_crc_mismatches": {},
+  "extra_symbols_vs_stock": [
+    "__auxiliary_device_add",
+    "auxiliary_device_init",
+    "dev_close",
+    "dev_open",
+    "device_del",
+    "kstrtobool",
+    "put_device"
+  ],
+  "missing_symbols_vs_stock": [
+    "get_hw_version_platform",
+    "qcom_va_md_add_region",
+    "qcom_va_md_register",
+    "qcom_va_md_unregister"
+  ]
+}

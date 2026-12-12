@@ -1,0 +1,48 @@
+MIT License
+
+Copyright (c) 2026 AotianNeo
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+### Dual-License & Third-Party Notices
+
+1. **Kernel Driver Patches (`patches/`)**:
+   - `patches/0001-qcacld-3.0-popsicle-awdl-wondertap.patch` and
+     `patches/0002-qca-wifi-host-cmn-popsicle-awdl.patch` modify Qualcomm
+     `qcacld-3.0` / `qca-wifi-host-cmn` sources (`MiCode/vendor_qcom_opensource_wlan`,
+     branch `popsicle-w-oss`) and derive AWDL driver concepts from
+     `Th0rgal/qualcomm-airdrop`. These patches are distributed under **GPL-2.0**.
+   - `patches/0003-aosp-wonder-popsicle.patch` modifies the AOSP `wonder`
+     kernel module (`android16-6.12`) and is distributed under **GPL-2.0**.
+
+2. **Third-Party Open-Source Utilities**:
+   - `scripts/verify_ko_abi.py` is adapted from `Th0rgal/qualcomm-airdrop`
+     (MIT License, Copyright (c) 2026 Thomas Marchand).
+   - `native/nearby-flag.c` is from `nullhorizon243/QuickShare-AirDrop-PMA110`
+     (MIT License, Copyright (c) 2026 George). When statically linked against
+     `zlib`, see `native/zlib-LICENSE.txt`.
+
+3. **No Proprietary Binaries Included**:
+   - This repository and its GitHub Releases do NOT redistribute any
+     proprietary Google Pixel or Xiaomi binaries, APKs, or firmware images
+     (including `MoseyApp`, `mosey_server`, `libmosey_daemon_ffi.so`, or stock
+     vendor blobs). Users must extract those components from official factory
+     images themselves.
