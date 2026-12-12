@@ -1,6 +1,9 @@
-FROM amd64/debian:13-slim
+FROM ubuntu:26.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl git patch diffutils file binutils zip unzip zstd \
     gcc g++ libc6-dev make perl bc flex bison gawk python3 rsync kmod cpio xz-utils \
-    libelf-dev libdw-dev libssl-dev zlib1g-dev git patch diffutils file binutils \
+    clang-19 lld-19 llvm-19 ccache \
+    libelf-dev libdw-dev libssl-dev zlib1g-dev \
+    openjdk-21-jdk-headless libandroid-23-java aapt dalvik-exchange zipalign apksigner \
     && rm -rf /var/lib/apt/lists/*

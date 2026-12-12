@@ -1,0 +1,86 @@
+name: Build (Linux arm64 / Ubuntu 26.04)
+
+on:
+  push:
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'LICENSE'
+      - '.gitignore'
+      - 'reports/**'
+      - 'ksu-module/README_PAYLOAD.txt'
+  pull_request:
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'LICENSE'
+      - '.gitignore'
+      - 'reports/**'
+      - 'ksu-module/README_PAYLOAD.txt'
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build-arm64:
+    name: Build & Verify ABI (ubuntu:26.04 arm64)
+    runs-on: ubuntu-24.04-arm
+    container:
+      image: ubuntu:26.04
+
+    steps:
+      - name: Install native arm64 toolchain & build deps
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends \
+            ca-certificates curl git patch diffutils file binutils zip unzip zstd tar \
+            gcc g++ libc6-dev make perl bc flex bison gawk python3 rsync kmod cpio xz-utils \
+            clang-19 lld-19 llvm-19 ccache \
+            libelf-dev libdw-dev libssl-dev zlib1g-dev \
+            openjdk-21-jdk-headless libandroid-23-java aapt dalvik-exchange zipalign apksigner
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache upstream trees & prepared kbuild-out
+        uses: actions/cache@v4
+        with:
+          path: |
+            .ci-work/src
+            .ci-work/kbuild-out
+          key: arm64-u2604-kbuild-v3-${{ hashFiles('build-meta/**', 'scripts/ci_build.sh') }}
+          restore-keys: |
+            arm64-u2604-kbuild-v3-
+
+      - name: Cache ccache objects
+        uses: actions/cache@v4
+        with:
+          path: .ci-work/ccache
+          key: arm64-u2604-ccache-v3-${{ hashFiles('patches/**', 'scripts/gen_ddk_kbuild_popsicle.py') }}-${{ github.run_id }}
+          restore-keys: |
+            arm64-u2604-ccache-v3-${{ hashFiles('patches/**', 'scripts/gen_ddk_kbuild_popsicle.py') }}-
+            arm64-u2604-ccache-v3-
+
+      - name: Build drivers, nearby-flag, MoseyNetFix & verify ABI
+        run: |
+          chmod +x scripts/ci_build.sh mosey-netfix/build.sh
+          WORK_DIR="$GITHUB_WORKSPACE/.ci-work" \
+          OUT_DIR="$GITHUB_WORKSPACE/out" \
+          ./scripts/ci_build.sh
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: xiaomi17promax-airdrop-${{ github.sha }}
+          path: |
+            out/qca_cld3_peach_v2-awdl.ko
+            out/wonder.ko
+            out/MoseyNetFix-v1.1.apk
+            out/nearby-flag-arm64
+            out/SHA256SUMS.txt
+            out/awdl_abi_report.json
+            out/wonder_abi_report.json
+          retention-days: 30

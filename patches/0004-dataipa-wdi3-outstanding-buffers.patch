@@ -1,0 +1,21 @@
+diff --git a/drivers/platform/msm/include/linux/ipa_wdi3.h b/drivers/platform/msm/include/linux/ipa_wdi3.h
+index 418c26c..4d9be94 100644
+--- a/drivers/platform/msm/include/linux/ipa_wdi3.h
++++ b/drivers/platform/msm/include/linux/ipa_wdi3.h
+@@ -368,8 +368,16 @@ struct ipa_wdi_capabilities_out_params {
+ 	u8 num_of_instances;
+ };
+ 
++struct ipa_wdi_outstanding_buffs {
++	u32 no_tx_outstanding_buffs;
++	u32 no_rx_outstanding_buffs;
++};
++
+ #if IS_ENABLED(CONFIG_IPA3)
+ 
++int ipa_wdi_get_outstanding_buffers(ipa_wdi_hdl_t hdl,
++				    struct ipa_wdi_outstanding_buffs *out);
++
+ /**
+  * ipa_wdi_get_capabilities - Client should call this function to
+  * know the WDI capabilities

@@ -55,7 +55,7 @@ public class MoseyNetFixHook implements IXposedHookLoadPackage {
         try {
             PackageManager pm = ctx.getPackageManager();
             if (pm != null) {
-                int resolved = pm.getPackageUid(MOSEY_PKG, 0);
+                int resolved = pm.getApplicationInfo(MOSEY_PKG, 0).uid;
                 int resolvedAppId = resolved % 100000;
                 cachedAppId = resolvedAppId;
                 if (resolvedAppId == appId) {
