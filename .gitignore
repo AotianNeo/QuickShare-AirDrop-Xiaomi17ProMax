@@ -8,6 +8,7 @@ __pycache__/
 *.cmd
 *.mod*
 *.symvers
+!build-meta/Module.symvers
 *.order
 *.apk
 *.idsig
