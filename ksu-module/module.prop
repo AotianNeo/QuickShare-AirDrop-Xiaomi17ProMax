@@ -1,6 +1,6 @@
 id=quickshare-airdrop-popsicle
 name=Quick Share <-> AirDrop (Xiaomi 17 Pro Max)
-version=v1.0.0
-versionCode=100
+version=v1.1.0
+versionCode=110
 author=AotianNeo
 description=Concurrent WCN7851 AWDL + AOSP wonder.ko + Google Mosey Quick Share <-> Apple AirDrop bridge for Xiaomi 17 Pro Max (SM8850 / popsicle)

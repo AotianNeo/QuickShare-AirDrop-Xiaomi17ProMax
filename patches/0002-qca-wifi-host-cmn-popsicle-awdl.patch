@@ -1,7 +1,404 @@
-diff -ruN a/qca-wifi-host-cmn/dp/wifi3.0/monitor/1.0/dp_rx_mon_dest_1.0.c b/qca-wifi-host-cmn/dp/wifi3.0/monitor/1.0/dp_rx_mon_dest_1.0.c
---- a/qca-wifi-host-cmn/dp/wifi3.0/monitor/1.0/dp_rx_mon_dest_1.0.c	2026-12-12 23:56:28
-+++ b/qca-wifi-host-cmn/dp/wifi3.0/monitor/1.0/dp_rx_mon_dest_1.0.c	2026-12-12 23:56:28
-@@ -1869,6 +1869,14 @@
+diff --git a/qca-wifi-host-cmn/dp/wifi3.0/be/dp_be_rx.c b/qca-wifi-host-cmn/dp/wifi3.0/be/dp_be_rx.c
+index ab4c7de..d70d987 100644
+--- a/qca-wifi-host-cmn/dp/wifi3.0/be/dp_be_rx.c
++++ b/qca-wifi-host-cmn/dp/wifi3.0/be/dp_be_rx.c
+@@ -2765,7 +2765,9 @@ dp_rx_null_q_desc_handle_be(struct dp_soc *soc, qdf_nbuf_t nbuf,
+ 			 * To avoid this send max BA window during init.
+ 			 */
+ 				if (qdf_unlikely(vdev->mesh_vdev) ||
+-				    qdf_unlikely(txrx_peer->nawds_enabled))
++				    qdf_unlikely(txrx_peer->nawds_enabled) ||
++				    qdf_unlikely(vdev->rx_decap_type ==
++						 htt_cmn_pkt_type_raw))
+ 					dp_rx_tid_setup_wifi3(
+ 						peer, BIT(tid),
+ 						hal_get_rx_max_ba_window(soc->hal_soc,tid),
+diff --git a/qca-wifi-host-cmn/dp/wifi3.0/dp_rx.c b/qca-wifi-host-cmn/dp/wifi3.0/dp_rx.c
+index 4f45415..4e3be18 100644
+--- a/qca-wifi-host-cmn/dp/wifi3.0/dp_rx.c
++++ b/qca-wifi-host-cmn/dp/wifi3.0/dp_rx.c
+@@ -1197,6 +1197,8 @@ free_descs:
+ 
+ qdf_export_symbol(__dp_rx_buffers_replenish);
+ 
++extern bool wma_awdl_deliver_raw_rx(uint8_t vdev_id, qdf_nbuf_t nbuf_list);
++
+ void
+ dp_rx_deliver_raw(struct dp_vdev *vdev, qdf_nbuf_t nbuf_list,
+ 		  struct dp_txrx_peer *txrx_peer, uint8_t link_id)
+@@ -1205,6 +1207,9 @@ dp_rx_deliver_raw(struct dp_vdev *vdev, qdf_nbuf_t nbuf_list,
+ 	qdf_nbuf_t deliver_list_tail = NULL;
+ 	qdf_nbuf_t nbuf;
+ 
++	if (vdev && wma_awdl_deliver_raw_rx(vdev->vdev_id, nbuf_list))
++		return;
++
+ 	nbuf = nbuf_list;
+ 	while (nbuf) {
+ 		qdf_nbuf_t next = qdf_nbuf_next(nbuf);
+@@ -2549,6 +2554,10 @@ QDF_STATUS dp_rx_deliver_to_stack(struct dp_soc *soc,
+ 				  qdf_nbuf_t nbuf_head,
+ 				  qdf_nbuf_t nbuf_tail)
+ {
++	if (vdev && vdev->rx_decap_type == htt_cmn_pkt_type_raw &&
++	    wma_awdl_deliver_raw_rx(vdev->vdev_id, nbuf_head))
++		return QDF_STATUS_SUCCESS;
++
+ 	if (dp_rx_validate_rx_callbacks(soc, vdev, txrx_peer, nbuf_head) !=
+ 					QDF_STATUS_SUCCESS)
+ 		return QDF_STATUS_E_FAILURE;
+diff --git a/qca-wifi-host-cmn/dp/wifi3.0/dp_tx.c b/qca-wifi-host-cmn/dp/wifi3.0/dp_tx.c
+index c06f168..e7bf38e 100644
+--- a/qca-wifi-host-cmn/dp/wifi3.0/dp_tx.c
++++ b/qca-wifi-host-cmn/dp/wifi3.0/dp_tx.c
+@@ -1779,6 +1779,10 @@ static qdf_nbuf_t dp_tx_prepare_raw(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
+ 		dp_tx_debug("Pkt. recd is of not data type");
+ 		goto error;
+ 	}
++	/* Propagate exact 802.11 QoS TID into TCL descriptor for Block-Ack / A-MPDU */
++	if ((qos_wh->i_fc[0] & 0xfc) == 0x88 && qdf_nbuf_len(nbuf) >= 26)
++		msdu_info->tid = qos_wh->i_qos[0] & 0x0f;
++
+ 	/* SWAR for HW: Enable WEP bit in the AMSDU frames for RAW mode */
+ 	if (vdev->raw_mode_war &&
+ 	    (qos_wh->i_fc[0] & QDF_IEEE80211_FC0_SUBTYPE_QOS) &&
+@@ -3767,6 +3771,22 @@ qdf_nbuf_t dp_tx_comp_free_buf(struct dp_soc *soc, struct dp_tx_desc_s *desc,
+ 
+ 			goto nbuf_free;
+ 		}
++
++		if (qdf_unlikely(desc->frm_type == dp_tx_frm_raw)) {
++			qdf_nbuf_t curr = nbuf;
++
++			while (curr) {
++				qdf_nbuf_t next = qdf_nbuf_next(curr);
++
++				qdf_nbuf_unmap_nbytes_single(soc->osdev, curr,
++							     QDF_DMA_TO_DEVICE,
++							     qdf_nbuf_len(curr));
++				if (curr != nbuf)
++					qdf_nbuf_free(curr);
++				curr = next;
++			}
++			goto nbuf_free;
++		}
+ 	}
+ 	/* If it's ME frame, dont unmap the cloned nbuf's */
+ 	if ((desc->flags & DP_TX_DESC_FLAG_ME) && qdf_nbuf_is_cloned(nbuf))
+@@ -5130,6 +5150,11 @@ qdf_nbuf_t dp_tx_send(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
+ 
+ 	}
+ 
++	if (qdf_unlikely(vdev->tx_encap_type == htt_cmn_pkt_type_native_wifi)) {
++		msdu_info.tid = qdf_nbuf_get_priority(nbuf) & 0x0f;
++		goto send_single;
++	}
++
+ 	if (qdf_unlikely(vdev->nawds_enabled)) {
+ 		qdf_ether_header_t *eh = (qdf_ether_header_t *)
+ 					  qdf_nbuf_data(nbuf);
+@@ -7891,6 +7916,19 @@ void dp_tx_comp_process_tx_status(struct dp_soc *soc,
+ 	length = dp_tx_get_pkt_len(tx_desc);
+ 
+ 	dp_status = dp_tx_hw_to_qdf(ts->status);
++	{
++		extern uint8_t awdl_ap_vdev_id;
++		extern bool awdl_dp_debug;
++
++		if (qdf_unlikely(READ_ONCE(awdl_dp_debug) &&
++				 (tx_desc->frm_type == dp_tx_frm_raw ||
++				  tx_desc->vdev_id == READ_ONCE(awdl_ap_vdev_id))))
++			pr_info_ratelimited("AWDLDP_COMP: vdev=%u peer=%u st=%u rel=%u tid=%u ppdu=%u tx_cnt=%u rssi=%u bw=%u pkt=%u mcs=%u\n",
++					    tx_desc->vdev_id, ts->peer_id, ts->status,
++					    ts->release_src, ts->tid, ts->ppdu_id,
++					    ts->transmit_cnt, ts->ack_frame_rssi,
++					    ts->bw, ts->pkt_type, ts->mcs);
++	}
+ 	if (soc->dp_debug_log_en) {
+ 		dp_tx_comp_debug("--------------------\n"
+ 				 "Tx Completion Stats:\n"
+diff --git a/qca-wifi-host-cmn/dp/wifi3.0/monitor/1.0/dp_mon_1.0.c b/qca-wifi-host-cmn/dp/wifi3.0/monitor/1.0/dp_mon_1.0.c
+index 6102351..aed7998 100644
+--- a/qca-wifi-host-cmn/dp/wifi3.0/monitor/1.0/dp_mon_1.0.c
++++ b/qca-wifi-host-cmn/dp/wifi3.0/monitor/1.0/dp_mon_1.0.c
+@@ -14,6 +14,7 @@
+  * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+  */
++#include <linux/hrtimer.h>
+ #include <dp_types.h>
+ #include "dp_rx.h"
+ #include "dp_peer.h"
+@@ -547,30 +548,29 @@ fail0:
+ }
+ #endif
+ 
+-/* dp_mon_vdev_timer()- timer poll for interrupts
+- *
+- * @arg: SoC Handle
+- *
+- * Return:
+- *
+- */
+-static void dp_mon_vdev_timer(void *arg)
++extern unsigned int awdl_mon_poll_us;
++static struct hrtimer awdl_mon_vdev_hrtimer;
++static struct dp_soc *awdl_mon_hr_soc;
++static atomic_t awdl_mon_hr_active = ATOMIC_INIT(0);
++static unsigned int awdl_mon_idle_ticks;
++
++static enum timer_yield_status
++dp_mon_vdev_poll_once(struct dp_soc *soc, bool *did_work)
+ {
+-	struct dp_soc *soc = (struct dp_soc *)arg;
+ 	struct dp_pdev *pdev = soc->pdev_list[0];
+ 	enum timer_yield_status yield = DP_TIMER_NO_YIELD;
+-	uint32_t work_done  = 0, total_work_done = 0;
++	uint32_t work_done = 0, total_work_done = 0;
+ 	int budget = 0xffff;
+ 	uint32_t remaining_quota = budget;
+ 	uint64_t start_time;
+ 	uint32_t lmac_id = DP_MON_INVALID_LMAC_ID;
+ 	uint32_t lmac_iter;
+ 	int max_mac_rings = wlan_cfg_get_num_mac_rings(pdev->wlan_cfg_ctx);
+-	struct dp_mon_soc *mon_soc = soc->monitor_soc;
+ 	struct dp_mon_mac *mon_mac;
+ 
++	*did_work = false;
+ 	if (!qdf_atomic_read(&soc->cmn_init_done))
+-		return;
++		return DP_TIMER_NO_YIELD;
+ 
+ 	start_time = qdf_get_log_timestamp();
+ 	dp_update_num_mac_rings_for_dbs(soc, &max_mac_rings);
+@@ -591,10 +591,11 @@ static void dp_mon_vdev_timer(void *arg)
+ 								     lmac_iter,
+ 								     remaining_quota);
+ 			if (work_done) {
+-				budget -=  work_done;
++				*did_work = true;
++				budget -= work_done;
+ 				if (budget <= 0) {
+ 					yield = DP_TIMER_WORK_EXHAUST;
+-					goto budget_done;
++					return yield;
+ 				}
+ 				remaining_quota = budget;
+ 				total_work_done += work_done;
+@@ -606,7 +607,78 @@ static void dp_mon_vdev_timer(void *arg)
+ 		total_work_done = 0;
+ 	}
+ 
+-budget_done:
++	return yield;
++}
++
++static enum hrtimer_restart awdl_mon_vdev_hrtimer_cb(struct hrtimer *t)
++{
++	struct dp_soc *soc = READ_ONCE(awdl_mon_hr_soc);
++	enum timer_yield_status yield;
++	bool did_work = false;
++	unsigned int poll_us, next_us;
++
++	if (!soc || !atomic_read(&awdl_mon_hr_active))
++		return HRTIMER_NORESTART;
++
++	yield = dp_mon_vdev_poll_once(soc, &did_work);
++	if (!atomic_read(&awdl_mon_hr_active))
++		return HRTIMER_NORESTART;
++
++	poll_us = READ_ONCE(awdl_mon_poll_us);
++	if (!poll_us) {
++		struct dp_mon_soc *mon_soc = soc->monitor_soc;
++
++		if (mon_soc && (mon_soc->mon_vdev_timer_state & MON_VDEV_TIMER_RUNNING))
++			qdf_timer_mod(&mon_soc->mon_vdev_timer, DP_INTR_POLL_TIMER_MS);
++		return HRTIMER_NORESTART;
++	}
++	if (poll_us < 50u)
++		poll_us = 50u;
++	if (poll_us > 8000u)
++		poll_us = 8000u;
++
++	if (yield == DP_TIMER_WORK_EXHAUST || yield == DP_TIMER_TIME_EXHAUST) {
++		awdl_mon_idle_ticks = 0;
++		next_us = min(poll_us, 100u);
++	} else if (did_work) {
++		awdl_mon_idle_ticks = 0;
++		next_us = poll_us;
++	} else {
++		if (awdl_mon_idle_ticks < 100u)
++			awdl_mon_idle_ticks++;
++		next_us = (awdl_mon_idle_ticks > 25u) ?
++			min(max(poll_us * 5u, 1000u), 2000u) : poll_us;
++	}
++
++	hrtimer_forward_now(t, ns_to_ktime((u64)next_us * 1000ULL));
++	return HRTIMER_RESTART;
++}
++
++/* dp_mon_vdev_timer()- timer poll for interrupts
++ *
++ * @arg: SoC Handle
++ *
++ * Return:
++ *
++ */
++static void dp_mon_vdev_timer(void *arg)
++{
++	struct dp_soc *soc = (struct dp_soc *)arg;
++	struct dp_mon_soc *mon_soc = soc->monitor_soc;
++	enum timer_yield_status yield;
++	bool did_work = false;
++	unsigned int poll_us;
++
++	yield = dp_mon_vdev_poll_once(soc, &did_work);
++
++	poll_us = READ_ONCE(awdl_mon_poll_us);
++	if (poll_us && atomic_read(&awdl_mon_hr_active)) {
++		hrtimer_start(&awdl_mon_vdev_hrtimer,
++			      ns_to_ktime((u64)clamp(poll_us, 50u, 8000u) * 1000ULL),
++			      HRTIMER_MODE_REL_SOFT);
++		return;
++	}
++
+ 	if (yield == DP_TIMER_WORK_EXHAUST ||
+ 	    yield == DP_TIMER_TIME_EXHAUST)
+ 		qdf_timer_mod(&mon_soc->mon_vdev_timer, 1);
+@@ -757,38 +829,65 @@ static void dp_mon_vdev_timer_init(struct dp_soc *soc)
+ {
+ 	struct dp_mon_soc *mon_soc = soc->monitor_soc;
+ 
+-        qdf_timer_init(soc->osdev, &mon_soc->mon_vdev_timer,
+-                       dp_mon_vdev_timer, (void *)soc,
+-                       QDF_TIMER_TYPE_WAKE_APPS);
+-        mon_soc->mon_vdev_timer_state |= MON_VDEV_TIMER_INIT;
++	qdf_timer_init(soc->osdev, &mon_soc->mon_vdev_timer,
++		       dp_mon_vdev_timer, (void *)soc,
++		       QDF_TIMER_TYPE_WAKE_APPS);
++	hrtimer_init(&awdl_mon_vdev_hrtimer, CLOCK_MONOTONIC,
++		     HRTIMER_MODE_REL_SOFT);
++	awdl_mon_vdev_hrtimer.function = awdl_mon_vdev_hrtimer_cb;
++	WRITE_ONCE(awdl_mon_hr_soc, soc);
++	atomic_set(&awdl_mon_hr_active, 0);
++	mon_soc->mon_vdev_timer_state |= MON_VDEV_TIMER_INIT;
+ }
+ 
+ static void dp_mon_vdev_timer_deinit(struct dp_soc *soc)
+ {
+ 	struct dp_mon_soc *mon_soc = soc->monitor_soc;
+-        if (mon_soc->mon_vdev_timer_state & MON_VDEV_TIMER_INIT) {
+-                qdf_timer_free(&mon_soc->mon_vdev_timer);
+-                mon_soc->mon_vdev_timer_state = 0;
+-        }
++
++	if (mon_soc->mon_vdev_timer_state & MON_VDEV_TIMER_INIT) {
++		atomic_set(&awdl_mon_hr_active, 0);
++		hrtimer_cancel(&awdl_mon_vdev_hrtimer);
++		WRITE_ONCE(awdl_mon_hr_soc, NULL);
++		qdf_timer_free(&mon_soc->mon_vdev_timer);
++		mon_soc->mon_vdev_timer_state = 0;
++	}
+ }
+ 
+ static void dp_mon_vdev_timer_start(struct dp_soc *soc)
+ {
+ 	struct dp_mon_soc *mon_soc = soc->monitor_soc;
+-        if (mon_soc->mon_vdev_timer_state & MON_VDEV_TIMER_INIT) {
+-                qdf_timer_mod(&mon_soc->mon_vdev_timer, DP_INTR_POLL_TIMER_MS);
+-                mon_soc->mon_vdev_timer_state |= MON_VDEV_TIMER_RUNNING;
+-        }
++
++	if (mon_soc->mon_vdev_timer_state & MON_VDEV_TIMER_INIT) {
++		unsigned int poll_us = READ_ONCE(awdl_mon_poll_us);
++
++		WRITE_ONCE(awdl_mon_hr_soc, soc);
++		awdl_mon_idle_ticks = 0;
++		mon_soc->mon_vdev_timer_state |= MON_VDEV_TIMER_RUNNING;
++		if (poll_us) {
++			atomic_set(&awdl_mon_hr_active, 1);
++			hrtimer_start(&awdl_mon_vdev_hrtimer,
++				      ns_to_ktime((u64)clamp(poll_us, 50u, 8000u) * 1000ULL),
++				      HRTIMER_MODE_REL_SOFT);
++			pr_info("AWDLMON: high-res RX hrtimer started (%u us)\n",
++				clamp(poll_us, 50u, 8000u));
++		} else {
++			atomic_set(&awdl_mon_hr_active, 0);
++			qdf_timer_mod(&mon_soc->mon_vdev_timer, DP_INTR_POLL_TIMER_MS);
++		}
++	}
+ }
+ 
+ static bool dp_mon_vdev_timer_stop(struct dp_soc *soc)
+ {
+ 	struct dp_mon_soc *mon_soc = soc->monitor_soc;
+-        if (mon_soc->mon_vdev_timer_state & MON_VDEV_TIMER_RUNNING) {
+-                qdf_timer_sync_cancel(&mon_soc->mon_vdev_timer);
+-                mon_soc->mon_vdev_timer_state &= ~MON_VDEV_TIMER_RUNNING;
++
++	if (mon_soc->mon_vdev_timer_state & MON_VDEV_TIMER_RUNNING) {
++		atomic_set(&awdl_mon_hr_active, 0);
++		hrtimer_cancel(&awdl_mon_vdev_hrtimer);
++		qdf_timer_sync_cancel(&mon_soc->mon_vdev_timer);
++		mon_soc->mon_vdev_timer_state &= ~MON_VDEV_TIMER_RUNNING;
+ 		return true;
+-        }
++	}
+ 
+ 	return false;
+ }
+diff --git a/qca-wifi-host-cmn/dp/wifi3.0/monitor/1.0/dp_rx_mon_1.0.h b/qca-wifi-host-cmn/dp/wifi3.0/monitor/1.0/dp_rx_mon_1.0.h
+index 1d212e7..8bb4c5f 100644
+--- a/qca-wifi-host-cmn/dp/wifi3.0/monitor/1.0/dp_rx_mon_1.0.h
++++ b/qca-wifi-host-cmn/dp/wifi3.0/monitor/1.0/dp_rx_mon_1.0.h
+@@ -202,15 +202,21 @@ static inline uint16_t dp_rx_mon_get_rx_pkt_tlv_size(struct dp_soc *soc)
+  * @frag_len: pointer to data length in this fragment.
+  * @l2_hdr_pad: l2 header padding
+  */
++extern bool hdd_awdl_mon_regular_rx(void);
++
+ static inline void dp_mon_adjust_frag_len(struct dp_soc *soc,
+ 					  uint32_t *total_len,
+ 					  uint32_t *frag_len,
+ 					  uint16_t l2_hdr_pad)
+ {
+ 	uint32_t rx_pkt_tlv_len = soc->rx_mon_pkt_tlv_size;
++	uint32_t buf_sz = (!soc->wlan_cfg_ctx->rxdma1_enable &&
++			   hdd_awdl_mon_regular_rx()) ?
++		(uint32_t)wlan_cfg_rx_buffer_size(soc->wlan_cfg_ctx) :
++		(uint32_t)RX_MONITOR_BUFFER_SIZE;
+ 
+-	if (*total_len >= (RX_MONITOR_BUFFER_SIZE - rx_pkt_tlv_len)) {
+-		*frag_len = RX_MONITOR_BUFFER_SIZE - rx_pkt_tlv_len -
++	if (*total_len >= (buf_sz - rx_pkt_tlv_len)) {
++		*frag_len = buf_sz - rx_pkt_tlv_len -
+ 					l2_hdr_pad;
+ 		*total_len -= *frag_len;
+ 	} else {
+@@ -836,9 +842,15 @@ dp_rx_mon_parse_desc_buffer(struct dp_soc *dp_soc,
+ 		}
+ 
+ 		*is_frag_p = true;
+-		*frag_len_p = (RX_MONITOR_BUFFER_SIZE - rx_pkt_tlv_len -
+-			       *l2_hdr_offset_p) &
+-			      ~(RXDMA_DATA_DMA_BLOCK_SIZE - 1);
++		if (!dp_soc->wlan_cfg_ctx->rxdma1_enable &&
++		    hdd_awdl_mon_regular_rx())
++			*frag_len_p = wlan_cfg_rx_buffer_size(
++					      dp_soc->wlan_cfg_ctx) -
++				      rx_pkt_tlv_len - *l2_hdr_offset_p;
++		else
++			*frag_len_p = (RX_MONITOR_BUFFER_SIZE - rx_pkt_tlv_len -
++				       *l2_hdr_offset_p) &
++				      ~(RXDMA_DATA_DMA_BLOCK_SIZE - 1);
+ 		*total_frag_len_p += *frag_len_p;
+ 	} else {
+ 		if (hal_rx_tlv_decap_format_get(dp_soc->hal_soc, rx_desc_tlv) ==
+diff --git a/qca-wifi-host-cmn/dp/wifi3.0/monitor/1.0/dp_rx_mon_dest_1.0.c b/qca-wifi-host-cmn/dp/wifi3.0/monitor/1.0/dp_rx_mon_dest_1.0.c
+index 80642b6..3e01651 100644
+--- a/qca-wifi-host-cmn/dp/wifi3.0/monitor/1.0/dp_rx_mon_dest_1.0.c
++++ b/qca-wifi-host-cmn/dp/wifi3.0/monitor/1.0/dp_rx_mon_dest_1.0.c
+@@ -1869,6 +1869,14 @@ dp_rx_mon_restitch_mpdu_from_msdus(struct dp_soc *soc,
  	 * on the decap type and the corresponding number of raw bytes to copy
  	 * status header
  	 */
@@ -16,10 +413,11 @@ diff -ruN a/qca-wifi-host-cmn/dp/wifi3.0/monitor/1.0/dp_rx_mon_dest_1.0.c b/qca-
  	rx_desc = qdf_nbuf_data(head_msdu);
  
  	hdr_desc = hal_rx_desc_get_80211_hdr(soc->hal_soc, rx_desc);
-diff -ruN a/qca-wifi-host-cmn/dp/wifi3.0/monitor/dp_mon_filter.c b/qca-wifi-host-cmn/dp/wifi3.0/monitor/dp_mon_filter.c
---- a/qca-wifi-host-cmn/dp/wifi3.0/monitor/dp_mon_filter.c	2026-12-12 23:56:28
-+++ b/qca-wifi-host-cmn/dp/wifi3.0/monitor/dp_mon_filter.c	2026-12-12 23:56:28
-@@ -309,16 +309,77 @@
+diff --git a/qca-wifi-host-cmn/dp/wifi3.0/monitor/dp_mon_filter.c b/qca-wifi-host-cmn/dp/wifi3.0/monitor/dp_mon_filter.c
+index 3c4e249..1986a20 100644
+--- a/qca-wifi-host-cmn/dp/wifi3.0/monitor/dp_mon_filter.c
++++ b/qca-wifi-host-cmn/dp/wifi3.0/monitor/dp_mon_filter.c
+@@ -309,16 +309,77 @@ dp_update_num_mac_rings(struct dp_soc *soc, int *mon_mac_rings)
  	}
  }
  
@@ -98,7 +496,7 @@ diff -ruN a/qca-wifi-host-cmn/dp/wifi3.0/monitor/dp_mon_filter.c b/qca-wifi-host
  
  	if (srng_type == DP_MON_FILTER_SRNG_TYPE_RXDMA_BUF &&
  	    dp_mon_mode_local_pkt_capture(soc)) {
-@@ -332,6 +393,32 @@
+@@ -332,6 +393,32 @@ dp_mon_ht2_rx_ring_cfg(struct dp_soc *soc,
  	if (srng_type == DP_MON_FILTER_SRNG_TYPE_RXDMA_MONITOR_STATUS)
  		dp_update_num_mac_rings(soc, &max_mac_rings);
  
@@ -131,7 +529,7 @@ diff -ruN a/qca-wifi-host-cmn/dp/wifi3.0/monitor/dp_mon_filter.c b/qca-wifi-host
  	dp_mon_filter_info("%pK: srng type %d Max_mac_rings %d ",
  			   soc, srng_type, max_mac_rings);
  
-@@ -346,6 +433,9 @@
+@@ -346,6 +433,9 @@ dp_mon_ht2_rx_ring_cfg(struct dp_soc *soc,
  		int hal_ring_type, ring_buf_size;
  		hal_ring_handle_t hal_ring_hdl;
  
@@ -141,16 +539,71 @@ diff -ruN a/qca-wifi-host-cmn/dp/wifi3.0/monitor/dp_mon_filter.c b/qca-wifi-host
  		switch (srng_type) {
  		case DP_MON_FILTER_SRNG_TYPE_RXDMA_BUF:
  			if (target_type == TARGET_TYPE_QCN9160) {
-@@ -356,6 +446,12 @@
- 				hal_ring_hdl =
+@@ -357,6 +447,12 @@ dp_mon_ht2_rx_ring_cfg(struct dp_soc *soc,
  					pdev->rx_mac_buf_ring[lmac_id].hal_srng;
  				ring_buf_size = RX_DATA_BUFFER_SIZE;
-+			}
+ 			}
 +			if (awdl_lmac >= 0 && target_type == TARGET_TYPE_PEACH &&
 +			    !soc->wlan_cfg_ctx->rxdma1_enable &&
 +			    hdd_awdl_mon_regular_rx()) {
 +				hal_ring_hdl = dp_get_rxdma_ring(pdev, lmac_id)->hal_srng;
 +				ring_buf_size = wlan_cfg_rx_buffer_size(soc->wlan_cfg_ctx);
- 			}
++			}
  			hal_ring_type = RXDMA_BUF;
  			break;
+ 
+diff --git a/qca-wifi-host-cmn/wmi/src/wmi_unified_tlv.c b/qca-wifi-host-cmn/wmi/src/wmi_unified_tlv.c
+index 0a555ff..098a021 100644
+--- a/qca-wifi-host-cmn/wmi/src/wmi_unified_tlv.c
++++ b/qca-wifi-host-cmn/wmi/src/wmi_unified_tlv.c
+@@ -1102,6 +1102,9 @@ wmi_vdev_calculate_p2p_mode_tlv_size(struct vdev_create_params *param)
+  *
+  * Return: QDF_STATUS_SUCCESS for success or error code
+  */
++extern unsigned int awdl_ap_vdev;
++extern uint8_t awdl_ap_vdev_id;
++
+ static QDF_STATUS send_vdev_create_cmd_tlv(wmi_unified_t wmi_handle,
+ 				 uint8_t macaddr[QDF_MAC_ADDR_SIZE],
+ 				 struct vdev_create_params *param)
+@@ -1130,6 +1133,13 @@ static QDF_STATUS send_vdev_create_cmd_tlv(wmi_unified_t wmi_handle,
+ 	cmd->vdev_id = param->vdev_id;
+ 	cmd->vdev_type = param->type;
+ 	cmd->vdev_subtype = param->subtype;
++	if (READ_ONCE(awdl_ap_vdev) == 1u && param->type == WMI_VDEV_TYPE_NDI) {
++		cmd->vdev_type = WMI_VDEV_TYPE_AP;
++		cmd->vdev_subtype = 0;
++		WRITE_ONCE(awdl_ap_vdev_id, param->vdev_id);
++		pr_info("AWDLAP: vdev %u firmware type NDI -> AP(%u) mac=%pM\n",
++			param->vdev_id, cmd->vdev_type, macaddr);
++	}
+ 	cmd->flags = param->mbssid_flags;
+ 	cmd->flags |= (param->special_vdev_mode ? VDEV_FLAGS_SCAN_MODE_VAP : 0);
+ 	cmd->vdevid_trans = param->vdevid_trans;
+@@ -1206,6 +1216,8 @@ static QDF_STATUS send_vdev_delete_cmd_tlv(wmi_unified_t wmi_handle,
+ 		       WMITLV_GET_STRUCT_TLVLEN
+ 			       (wmi_vdev_delete_cmd_fixed_param));
+ 	cmd->vdev_id = if_id;
++	if (if_id == READ_ONCE(awdl_ap_vdev_id))
++		WRITE_ONCE(awdl_ap_vdev_id, 0xff);
+ 	wmi_mtrace(WMI_VDEV_DELETE_CMDID, cmd->vdev_id, 0);
+ 	ret = wmi_unified_cmd_send(wmi_handle, buf,
+ 				   sizeof(wmi_vdev_delete_cmd_fixed_param),
+@@ -1458,6 +1470,17 @@ static QDF_STATUS send_vdev_start_cmd_tlv(wmi_unified_t wmi_handle,
+ 	copy_channel_info(cmd, chan, req);
+ 	cmd->beacon_interval = req->beacon_interval;
+ 	cmd->dtim_period = req->dtim_period;
++	if (READ_ONCE(awdl_ap_vdev) &&
++	    req->vdev_id == READ_ONCE(awdl_ap_vdev_id)) {
++		if (!cmd->beacon_interval)
++			cmd->beacon_interval = 1000;
++		if (!cmd->dtim_period)
++			cmd->dtim_period = 1;
++		cmd->flags |= WMI_UNIFIED_VDEV_START_HIDDEN_SSID;
++		pr_info("AWDLAP: vdev_start %u as silent AP bi=%u dtim=%u freq=%u chanmode=%u\n",
++			req->vdev_id, cmd->beacon_interval, cmd->dtim_period,
++			chan->mhz, req->channel.phy_mode);
++	}
+ 
+ 	cmd->bcn_tx_rate = req->bcn_tx_rate_code;
+ 	if (req->bcn_tx_rate_code)

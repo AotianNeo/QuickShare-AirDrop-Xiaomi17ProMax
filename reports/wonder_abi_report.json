@@ -11,10 +11,10 @@
     "zero_cfi_external_symbols": true
   },
   "built": {
-    "file": "/work/out/wonder.ko",
-    "file_size": 94400,
-    "sha256": "fa79b9927e8c9d389f0ba94cfae318edc4a86f423051492278cafb24f2d7ae92",
-    "comment": "Android (14043575, +pgo, +bolt, +lto, +mlgo, based on r536225) clang version 19.0.1 (https://android.googlesource.com/toolchain/llvm-project b3a530ec6537146650e42be89f1089e9a3588460)",
+    "file": "/ci-out/wonder.ko",
+    "file_size": 92272,
+    "sha256": "6c03cf5f45c37d9727c7dd1e771e0dafe824556e051486c4b0ad313185859f92",
+    "comment": "Ubuntu clang version 19.1.7 (20ubuntu4)",
     "vermagic": "6.12.23-android16-5-gd8653a69a3aa-mi-4k SMP preempt mod_unload modversions aarch64",
     "name": "wonder",
     "depends": "cfg80211,mac80211",

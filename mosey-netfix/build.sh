@@ -6,7 +6,7 @@ set -euo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 BUILD="${BUILD_DIR:-$DIR/build}"
-OUT_APK="${1:-$BUILD/MoseyNetFix-v1.1.apk}"
+OUT_APK="${1:-$BUILD/MoseyNetFix-v1.2.apk}"
 rm -rf "$BUILD"
 mkdir -p "$BUILD"/{stub-classes,classes,dex,res-flat}
 

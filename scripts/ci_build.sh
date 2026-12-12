@@ -131,17 +131,14 @@ rm -rf "$WLAN_BUILD"
 # Hardlink copy is instant (~0.1s) and preserves pristine cached upstream
 cp -al "$WORK_DIR/src/vendor_qcom_opensource_wlan" "$WLAN_BUILD"
 
-# Break hardlinks on files touched by patches so cached upstream stays untouched
-for f in \
-    qcacld-3.0/components/target_if/p2p/src/target_if_p2p.c \
-    qcacld-3.0/core/hdd/src/wlan_hdd_main.c \
-    qcacld-3.0/core/hdd/src/wlan_hdd_nan_datapath.c \
-    qcacld-3.0/core/wma/src/wma_data.c \
-    qcacld-3.0/core/wma/src/wma_dev_if.c \
-    qca-wifi-host-cmn/dp/wifi3.0/monitor/1.0/dp_rx_mon_dest_1.0.c \
-    qca-wifi-host-cmn/dp/wifi3.0/monitor/dp_mon_filter.c; do
-    cp --remove-destination "$WORK_DIR/src/vendor_qcom_opensource_wlan/$f" "$WLAN_BUILD/$f"
-done
+# Break hardlinks on every existing file touched by 0001/0002 so cached upstream stays pristine
+while IFS= read -r f; do
+    if [ -f "$WORK_DIR/src/vendor_qcom_opensource_wlan/$f" ]; then
+        cp --remove-destination "$WORK_DIR/src/vendor_qcom_opensource_wlan/$f" "$WLAN_BUILD/$f"
+    fi
+done < <(awk '/^\+\+\+ b\//{sub(/^\+\+\+ b\//,""); print}' \
+    "$REPO_ROOT/patches/0001-qcacld-3.0-popsicle-awdl-wondertap.patch" \
+    "$REPO_ROOT/patches/0002-qca-wifi-host-cmn-popsicle-awdl.patch" | sort -u)
 
 patch -s -d "$WLAN_BUILD" -p1 < "$REPO_ROOT/patches/0001-qcacld-3.0-popsicle-awdl-wondertap.patch"
 patch -s -d "$WLAN_BUILD" -p1 < "$REPO_ROOT/patches/0002-qca-wifi-host-cmn-popsicle-awdl.patch"
@@ -223,15 +220,15 @@ strip "$OUT_DIR/nearby-flag-arm64"
 file "$OUT_DIR/nearby-flag-arm64"
 
 # ---------------------------------------------------------------------------
-# 6. Build MoseyNetFix-v1.1.apk
+# 6. Build MoseyNetFix-v1.2.apk
 # ---------------------------------------------------------------------------
-step_ts "Step 6/6: Building MoseyNetFix-v1.1.apk..."
-BUILD_DIR="$WORK_DIR/mosey-netfix-build" "$REPO_ROOT/mosey-netfix/build.sh" "$OUT_DIR/MoseyNetFix-v1.1.apk"
+step_ts "Step 6/6: Building MoseyNetFix-v1.2.apk..."
+BUILD_DIR="$WORK_DIR/mosey-netfix-build" "$REPO_ROOT/mosey-netfix/build.sh" "$OUT_DIR/MoseyNetFix-v1.2.apk"
 
 # ---------------------------------------------------------------------------
 # Summary & checksums
 # ---------------------------------------------------------------------------
-(cd "$OUT_DIR" && sha256sum qca_cld3_peach_v2-awdl.ko wonder.ko MoseyNetFix-v1.1.apk nearby-flag-arm64 > SHA256SUMS.txt)
+(cd "$OUT_DIR" && sha256sum qca_cld3_peach_v2-awdl.ko wonder.ko MoseyNetFix-v1.2.apk nearby-flag-arm64 > SHA256SUMS.txt)
 cat "$OUT_DIR/SHA256SUMS.txt"
 ccache -s || true
 step_ts "ALL BUILDS AND ABI CHECKS PASSED!"

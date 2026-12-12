@@ -78,7 +78,7 @@ jobs:
           path: |
             out/qca_cld3_peach_v2-awdl.ko
             out/wonder.ko
-            out/MoseyNetFix-v1.1.apk
+            out/MoseyNetFix-v1.2.apk
             out/nearby-flag-arm64
             out/SHA256SUMS.txt
             out/awdl_abi_report.json

@@ -1,8 +1,18 @@
 package com.xiaomi.moseynetfix;
 
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.net.ConnectivityManager;
+import android.net.NetworkInfo;
+import android.net.wifi.SupplicantState;
+import android.net.wifi.WifiInfo;
+import android.net.wifi.WifiManager;
 import android.os.Binder;
+import android.os.Parcelable;
 import android.os.SystemClock;
 import android.util.Log;
 import de.robv.android.xposed.IXposedHookLoadPackage;
@@ -26,6 +36,9 @@ public class MoseyNetFixHook implements IXposedHookLoadPackage {
 
     private static volatile int cachedAppId = -1;
     private static volatile long lastLookupMs = 0L;
+    private static volatile BroadcastReceiver lastWifiStateReceiver;
+    private static volatile Context lastWifiStateContext;
+
     private static final ThreadLocal<Boolean> IN_HOOK = new ThreadLocal<Boolean>() {
         @Override
         protected Boolean initialValue() {
@@ -78,6 +91,58 @@ public class MoseyNetFixHook implements IXposedHookLoadPackage {
         if (h.startsWith("[")) h = h.substring(1);
         return h.startsWith("fe80:") || h.startsWith("fe8") || h.startsWith("fe9")
             || h.startsWith("fea") || h.startsWith("feb") || h.contains("%mosey");
+    }
+
+    /**
+     * Returns true when STA Wi-Fi (wlan0) is associated on a channel where WCN7851
+     * runs AWDL concurrently without single-MAC channel conflict:
+     * - 5 GHz upper UNII-3 80 MHz block (Ch 149..165, 5735..5835 MHz) -> same 80 MHz radio block as AWDL Ch 149
+     * - 5 GHz UNII-1 80 MHz block (Ch 36..48, 5170..5250 MHz) -> same 80 MHz radio block as AWDL Ch 44
+     * - 2.4 GHz social channel 6 (2437 MHz), or 2.4 GHz STA with 5 GHz DBS
+     */
+    private static boolean isSameChannelCoexistSafe(int freqMhz) {
+        if (freqMhz == 2437) {
+            return true;
+        }
+        if (freqMhz >= 5735 && freqMhz <= 5835) {
+            return true;
+        }
+        if (freqMhz >= 5170 && freqMhz <= 5250) {
+            return true;
+        }
+        return false;
+    }
+
+    private static void unblockPendingDisconnectWaiter() {
+        BroadcastReceiver rcv = lastWifiStateReceiver;
+        Context ctx = lastWifiStateContext;
+        lastWifiStateReceiver = null;
+        if (rcv == null || ctx == null) {
+            return;
+        }
+        try {
+            java.lang.reflect.Constructor<NetworkInfo> ctor =
+                NetworkInfo.class.getDeclaredConstructor(
+                    int.class, int.class, String.class, String.class
+                );
+            ctor.setAccessible(true);
+            NetworkInfo ni = ctor.newInstance(ConnectivityManager.TYPE_WIFI, 0, "WIFI", "");
+            java.lang.reflect.Method setState =
+                NetworkInfo.class.getDeclaredMethod(
+                    "setDetailedState",
+                    NetworkInfo.DetailedState.class,
+                    String.class,
+                    String.class
+                );
+            setState.setAccessible(true);
+            setState.invoke(ni, NetworkInfo.DetailedState.DISCONNECTED, null, null);
+            Intent fake = new Intent(WifiManager.NETWORK_STATE_CHANGED_ACTION);
+            fake.putExtra(WifiManager.EXTRA_NETWORK_INFO, (Parcelable) ni);
+            rcv.onReceive(ctx, fake);
+            Log.i(TAG, "Unblocked MoseyController STATE_CHANGE waiter without disconnecting wlan0");
+        } catch (Throwable t) {
+            XposedBridge.log(t);
+        }
     }
 
     private static final class LinkLocalBypassProxySelector extends ProxySelector {
@@ -161,8 +226,97 @@ public class MoseyNetFixHook implements IXposedHookLoadPackage {
         } catch (Throwable ignored) {}
     }
 
+    private void hookMoseyWifiCoexistence() {
+        try {
+            XposedBridge.hookAllMethods(
+                ContextWrapper.class,
+                "registerReceiver",
+                new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        if (param.args.length >= 2
+                            && (param.args[0] instanceof BroadcastReceiver)
+                            && (param.args[1] instanceof IntentFilter)) {
+                            IntentFilter f = (IntentFilter) param.args[1];
+                            if (f.hasAction(WifiManager.NETWORK_STATE_CHANGED_ACTION)) {
+                                lastWifiStateReceiver = (BroadcastReceiver) param.args[0];
+                                lastWifiStateContext = (Context) param.thisObject;
+                            }
+                        }
+                    }
+                }
+            );
+        } catch (Throwable t) {
+            XposedBridge.log(t);
+        }
+
+        try {
+            XposedHelpers.findAndHookMethod(
+                WifiManager.class,
+                "disconnect",
+                new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        try {
+                            WifiManager wm = (WifiManager) param.thisObject;
+                            WifiInfo info = wm.getConnectionInfo();
+                            int freq = (info != null) ? info.getFrequency() : 0;
+                            SupplicantState st = (info != null) ? info.getSupplicantState() : null;
+                            if (st == SupplicantState.COMPLETED && isSameChannelCoexistSafe(freq)) {
+                                XposedBridge.log(TAG + ": Preserving same-channel wlan0 connection (freq="
+                                    + freq + " MHz) during AWDL session");
+                                Log.i(TAG, "Preserving same-channel wlan0 connection (freq="
+                                    + freq + " MHz) during AWDL session");
+                                param.setResult(Boolean.TRUE);
+                                unblockPendingDisconnectWaiter();
+                            }
+                        } catch (Throwable t) {
+                            XposedBridge.log(t);
+                        }
+                    }
+                }
+            );
+        } catch (Throwable t) {
+            XposedBridge.log(t);
+        }
+
+        try {
+            XposedHelpers.findAndHookMethod(
+                WifiManager.class,
+                "enableNetwork",
+                int.class,
+                boolean.class,
+                new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        try {
+                            int targetNetId = (Integer) param.args[0];
+                            boolean attemptConnect = (Boolean) param.args[1];
+                            if (!attemptConnect) {
+                                return;
+                            }
+                            WifiManager wm = (WifiManager) param.thisObject;
+                            WifiInfo info = wm.getConnectionInfo();
+                            if (info != null && info.getSupplicantState() == SupplicantState.COMPLETED
+                                && info.getFrequency() > 0) {
+                                Log.i(TAG, "Skipping redundant enableNetwork(" + targetNetId
+                                    + ", true); wlan0 already connected at " + info.getFrequency() + " MHz");
+                                param.setResult(Boolean.TRUE);
+                            }
+                        } catch (Throwable t) {
+                            XposedBridge.log(t);
+                        }
+                    }
+                }
+            );
+        } catch (Throwable t) {
+            XposedBridge.log(t);
+        }
+    }
+
     private void hookMoseyApp(XC_LoadPackage.LoadPackageParam lpparam) {
-        XposedBridge.log(TAG + ": hooking ProxySelector in " + MOSEY_PKG + " to bypass VPN HTTP proxy for fe80::");
+        XposedBridge.log(TAG + ": hooking ProxySelector & Wi-Fi coexistence in " + MOSEY_PKG);
+        hookMoseyWifiCoexistence();
         try {
             ProxySelector cur = ProxySelector.getDefault();
             if (!(cur instanceof LinkLocalBypassProxySelector)) {
@@ -172,7 +326,6 @@ public class MoseyNetFixHook implements IXposedHookLoadPackage {
             XposedBridge.log(t);
         }
 
-        // Also wrap any future ProxySelector.setDefault(...) calls (e.g. Android ActivityThread PROXY_CHANGE)
         try {
             XposedHelpers.findAndHookMethod(
                 ProxySelector.class,
@@ -192,7 +345,6 @@ public class MoseyNetFixHook implements IXposedHookLoadPackage {
             XposedBridge.log(t);
         }
 
-        // Also intercept ProxySelector.getDefault() in case default was set before our hook loaded
         try {
             XposedHelpers.findAndHookMethod(
                 ProxySelector.class,
@@ -207,7 +359,7 @@ public class MoseyNetFixHook implements IXposedHookLoadPackage {
                     }
                 }
             );
-            Log.i(TAG, "Hooked ProxySelector in " + MOSEY_PKG + " successfully");
+            Log.i(TAG, "Hooked ProxySelector & Wi-Fi coexistence in " + MOSEY_PKG + " successfully");
         } catch (Throwable t) {
             XposedBridge.log(t);
         }

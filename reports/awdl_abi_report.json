@@ -17,13 +17,13 @@
     "pld_pcie_ops_size_168": true
   },
   "built": {
-    "file": "/work/out/qca_cld3_peach_v2-awdl.ko",
-    "file_size": 20720944,
-    "sha256": "68c3d0f0dddffe300349db09bcfef1e65d9516cdaa994a79a40b0bdaa7ddf8b4",
-    "comment": "Android (14043575, +pgo, +bolt, +lto, +mlgo, based on r536225) clang version 19.0.1 (https://android.googlesource.com/toolchain/llvm-project b3a530ec6537146650e42be89f1089e9a3588460)",
+    "file": "/ci-out/qca_cld3_peach_v2-awdl.ko",
+    "file_size": 20665096,
+    "sha256": "1b8d3b3541a6f3daf76291785638e7799bd4d87c361bdd61eba3bda099eca443",
+    "comment": "Ubuntu clang version 19.1.7 (20ubuntu4)",
     "vermagic": "6.12.23-android16-5-gd8653a69a3aa-mi-4k SMP preempt mod_unload modversions aarch64",
     "name": "qca_cld3_peach_v2",
-    "depends": "cfg80211,cnss_prealloc,ipam,cnss_nl,cnss_utils,cnss2,rproc_qcom_common,qmi_helpers",
+    "depends": "cfg80211,cnss_prealloc,ipam,cnss_nl,cnss_utils,cnss2,qmi_helpers",
     "this_module_size": 1600,
     "this_module_name_offset": 24,
     "symbol_sizes": {
@@ -38,8 +38,8 @@
         168
       ]
     },
-    "versions_count": 601,
-    "undefined_count": 600,
+    "versions_count": 599,
+    "undefined_count": 598,
     "cfi_undefined": [],
     "signature_trailer_present": false,
     "this_module_relocs": {
@@ -61,6 +61,8 @@
   ],
   "missing_symbols_vs_stock": [
     "get_hw_version_platform",
+    "qcom_register_ssr_notifier",
+    "qcom_unregister_ssr_notifier",
     "qcom_va_md_add_region",
     "qcom_va_md_register",
     "qcom_va_md_unregister"

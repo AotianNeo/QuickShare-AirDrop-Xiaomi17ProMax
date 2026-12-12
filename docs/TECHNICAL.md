@@ -89,14 +89,29 @@ Active VPN apps (such as sing-box, SagerNet, Exclave, Clash, etc.) block Android
      /system/bin/ip -6 rule add pref 10501 uidrange 1-99999 to ff02::/16 goto 16000
      ```
 2. **VPN Local HTTP Proxy Interception**: VPN clients that expose an Android network `HttpProxy` (e.g., `127.0.0.1:9080`) cause `MoseyApp`'s OkHttp client (`ProxySelector.getDefault()`) to forward AirDrop HTTPS requests (`https://[fe80::...]:8770/Discover`) to the local proxy, which drops the link-local connection with `Error: connection closed`.
-   - **Fix** (`mosey-netfix/` v1.1): hooks `java.net.ProxySelector` (`getDefault` / `setDefault`) inside `com.google.android.mosey` with `LinkLocalBypassProxySelector`, returning `Proxy.NO_PROXY` for `fe80::/10` and `%mosey` URIs while leaving normal internet traffic untouched.
+   - **Fix** (`mosey-netfix/` v1.2): hooks `java.net.ProxySelector` (`getDefault` / `setDefault`) inside `com.google.android.mosey` with `LinkLocalBypassProxySelector`, returning `Proxy.NO_PROXY` for `fe80::/10` and `%mosey` URIs while leaving normal internet traffic untouched.
+
+### 7. v1.1.0 High-Throughput Data Plane & Zero-Drop Same-Channel Wi-Fi Coexistence
+
+1. **Peach Shared `RXDMA_BUF` 8-Byte A-MSDU Truncation Fix (`dp_rx_mon_1.0.h`)**:
+   - On WCN7851 (`TARGET_TYPE_PEACH`, `rxdma1_enable=0`, `CONFIG_DP_RX_BUFFER_OPTIMIZATION=y`), `awdlmon0` shares the STA `RXDMA_BUF` ring (`1664`-byte buffers, `120`-byte `rx_pkt_tlv_len`), where hardware DMA writes exactly `1664 - 120 = 1544` (`0x608`) payload bytes into fragment #1.
+   - Stock `dp_rx_mon_parse_desc_buffer()` masked `(RX_MONITOR_BUFFER_SIZE - rx_pkt_tlv_len) & ~(RXDMA_DATA_DMA_BLOCK_SIZE - 1)` (`1544 & ~127 = 1536`), chopping off the first **8 bytes** of Subframe #2's IPv6 header (`60 04 ...`) on every Apple multi-subframe A-MSDU (`2960`–`5920` B) and causing 67%–75% RX packet loss. Skipping the 128-byte block mask when `!rxdma1_enable && hdd_awdl_mon_regular_rx()` restores bit-perfect 4x A-MSDU reassembly.
+2. **Silent AP Hardware `BlockAck` & Packet-0 `ADDBA` (`wmi_unified_tlv.c`, `wma_awdl_bridge.h`)**:
+   - Creating the AWDL data `vdev` as a hidden silent `WMI_VDEV_TYPE_AP` (`awdl_ap_vdev=1`) brought up with Apple's AWDL BSSID (`00:25:00:ff:94:73`) and arming `WMI_PEER_AMPDU=1` + `wmi_unified_addba_setresponse_cmd_send()` immediately on peer creation enables hardware SIFS `802.11 BlockAck` responses to Apple's 80 MHz VHT MCS9 2SS A-MPDU + A-MSDU bursts (~32x faster RX than bare NDI).
+3. **200 us Adaptive `hrtimer` Monitor RX Poll (`dp_mon_1.0.c`)**:
+   - Replaces the stock 8 ms (`125 Hz` `qdf_timer`) monitor ring poll with an adaptive `200 us` (`5 kHz`) `HRTIMER_MODE_REL_SOFT` loop that automatically backs off to `1–2 ms` when idle.
+4. **40 MHz VHT MCS9 2x2 MIMO + 7x `7935`-Byte A-MSDU TX Coalescing (`wma_awdl_bridge.h`)**:
+   - Dynamically creates and associates a real firmware peer (`WMI_PEER_TYPE_DEFAULT`, `WMI_PEER_ASSOC` VHT 2SS) and coalesces up to 7 MSDUs (`7935` bytes) per frame within a `250 us` micro-window (`awdl_max_inflight=54`) at 40 MHz VHT MCS9 2SS (hard-clamped to `BIT(3)` 40 MHz to stay within WCN7851's `WMI_MGMT_TX` firmware rate-table bounds), boosting peak TX throughput from `0.29 MB/s` (20 MHz 6 Mbps OFDM baseline) up to **`4.81 MB/s` (16.6x)** with `>99.8%` first-try hardware ACK delivery and zero SSR. Also fixes an upstream Qualcomm SMMU unmap fault on `dp_tx_frm_raw` scatter-gather descriptors (`dp_tx.c:3775`).
+5. **Same-Channel 5 GHz STA Wi-Fi Keepalive (`MoseyNetFix` v1.2)**:
+   - Stock `MoseyController` unconditionally calls `WifiManager.disconnect()` and blocks on a `NETWORK_STATE_CHANGED_ACTION` receiver whenever STA Wi-Fi and AWDL share the 5 GHz band—interrupting internet access and triggering 2.16-second Android full off-channel reconnect scans every 20 seconds.
+   - When `wlan0` is already `COMPLETED` on the same 80 MHz channel block (`5735..5835 MHz` for Ch 149, `5170..5250 MHz` for Ch 44, or `2437 MHz` for Ch 6), `MoseyNetFix` v1.2 intercepts `WifiManager.disconnect()` / redundant `enableNetwork()` and immediately releases `MoseyController`'s state waiter in <1 ms—keeping `wlan0` online with zero off-channel scan blackouts.
 
 ---
 
 ## Wi-Fi Coexistence Note
 
-- On **DBS (Dual-Band Simultaneous)** combinations (e.g., 5 GHz Wi-Fi STA on Ch 149 + 2.4 GHz AWDL on Ch 6), `wlan0` stays connected with concurrent traffic during AWDL activity.
-- On **single-band 5 GHz AWDL** sessions without HBS support, Google's stock `MoseyApp` intentionally pauses STA Wi-Fi during the active AirDrop window and triggers a targeted fast reconnect as soon as Quick Share closes.
+- On **DBS (Dual-Band Simultaneous)** combinations (5 GHz STA + 2.4 GHz AWDL Ch 6) and **same-block 5 GHz SCC** combinations (e.g., 5 GHz Wi-Fi STA on Ch 149..165 + 5 GHz AWDL on Ch 149), `MoseyNetFix` v1.2 keeps `wlan0` connected continuously with zero disconnects and zero off-channel scan stalls during AirDrop transfers.
+- When `wlan0` is associated on a *different* 5 GHz channel block (e.g., Ch 36 while AWDL uses Ch 149), `MoseyApp` temporarily pauses STA Wi-Fi during the active AirDrop window and reconnects automatically once Quick Share closes.
 
 ---
 
@@ -155,13 +170,13 @@ Prepare your own extracted Google Pixel 10 Mosey files matching `ksu-module/READ
   --wonder-ko ./wonder.ko \
   --nearby-flag ./nearby-flag-arm64 \
   --mosey-dir /path/to/pixel-mosey-payload \
-  --out ./quickshare-airdrop-popsicle-v1.0.0.zip
+  --out ./quickshare-airdrop-popsicle-v1.1.0.zip
 ```
 
 ### 2. Flash & Enable LSPosed Module
 
-1. Flash `quickshare-airdrop-popsicle-v1.0.0.zip` in **KernelSU Manager**.
-2. Install `MoseyNetFix-v1.1.apk`.
+1. Flash `quickshare-airdrop-popsicle-v1.1.0.zip` in **KernelSU Manager**.
+2. Install `MoseyNetFix-v1.2.apk`.
 3. In **LSPosed Manager**, enable **MoseyNetFix (Xiaomi AirDrop)** with scope:
    - `System Framework` (`system`)
    - `Quick Share extension` (`com.google.android.mosey`)
@@ -188,7 +203,7 @@ Expected:
 
 ## Building from Source (Ubuntu 26.04 ARM64 Container)
 
-Everything (both `.ko` modules + 14/14 & 8/8 ABI verification + `nearby-flag-arm64` + `MoseyNetFix-v1.1.apk`) builds natively inside an `ubuntu:26.04` `linux/arm64` container (OrbStack / Docker / GitHub Actions `ubuntu-24.04-arm`):
+Everything (both `.ko` modules + 14/14 & 8/8 ABI verification + `nearby-flag-arm64` + `MoseyNetFix-v1.2.apk`) builds natively inside an `ubuntu:26.04` `linux/arm64` container (OrbStack / Docker / GitHub Actions `ubuntu-24.04-arm`):
 
 ```bash
 docker build --platform linux/arm64 -t popsicle-ci-u2604:arm64 -f scripts/Dockerfile.kbuild scripts

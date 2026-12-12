@@ -12,12 +12,12 @@ Everything runs non-destructively with **zero physical partition writes** (RAM-o
 - **Device**: Xiaomi 17 Pro Max (`2509FPN0BC`, `popsicle`, `SM8850` / `WCN7851`)
 - **System**: HyperOS 3 (`OS3.0.319.0.WPBCNXM`, Android 16, GKI `6.12.23-android16-5-gd8653a69a3aa-mi-4k`)
 - **Environment**: Unlocked bootloader, KernelSU + `meta-overlayfs`, Zygisk Next, LSPosed, SELinux `Enforcing`, GMS `26.49.62`
-- **Status**: Bidirectional discovery and file transfer verified (including coexistence with active VPN apps)
+- **Status**: High-speed bidirectional discovery and file transfer verified (**up to 4.81 MB/s TX / 16.6x faster than baseline**, hardware Block-Ack 80 MHz VHT MCS9 A-MSDU RX, **zero STA Wi-Fi disconnect** on same-channel 5 GHz, and active VPN coexistence)
 
 ## What's Included
 
-- **`patches/`** — Qualcomm `qcacld-3.0` / `qca-wifi-host-cmn` AWDL + `wondertap` patches, AOSP `wonder.ko` adaptation patch, and `dataipa` header patch.
-- **`mosey-netfix/`** — Open-source LSPosed module fixing HyperOS 3 `NETWORK_FACTORY` permissions and bypassing VPN local HTTP proxies for `fe80::/10` AirDrop traffic.
+- **`patches/`** — Qualcomm `qcacld-3.0` / `qca-wifi-host-cmn` AWDL + `wondertap` patches (2x2 VHT MCS9 7x A-MSDU coalescing, Silent AP hardware Block-Ack, 200 us `hrtimer` RX poll, and Peach 1544-byte shared `RXDMA_BUF` multi-subframe A-MSDU fix), AOSP `wonder.ko` adaptation patch, and `dataipa` header patch.
+- **`mosey-netfix/`** — Open-source LSPosed module (`v1.2`) fixing HyperOS 3 `NETWORK_FACTORY` permissions, preserving same-channel STA Wi-Fi (`wlan0`) without disconnect/off-channel scan stalls during AirDrop, and bypassing VPN local HTTP proxies for `fe80::/10` traffic.
 - **`ksu-module/`** — Reversible KernelSU module scripts, SELinux policy, and XML configs (no proprietary blobs).
 - **`scripts/` & `.github/workflows/build.yml`** — Native Linux `arm64` (`ubuntu:26.04` + `clang-19` + `ccache`) build & ABI verification pipeline.
 
